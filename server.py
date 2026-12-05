@@ -1,33 +1,32 @@
 #!/usr/bin/env python3
-"""gemini-shell-bridge: an MCP server (stdio / streamable-http / sse) that lets an MCP client run commands locally.
+"""gemini-shell-bridge: a sandbox-free Streamable HTTP MCP server for Gemini for macOS.
 
-Works on macOS, Linux and Windows.
+Run it via a macOS LaunchAgent (Aqua session) so commands execute directly on the
+host outside Gemini's `sandbox-exec` restrictions—unlocking Apple Silicon Metal/MPS
+GPU, conda, ps, git/gh Keychain auth, and full host tooling.
 
 Tools:
-  run_command      - run a shell command (zsh/bash -lc, or cmd.exe /c) with exit code + output
+  run_command      - run a shell command (zsh/bash -lc) with exit code + output
   get_system_info  - basic host / shell / PATH information
   list_directory   - list a directory
   read_file        - read a text file (line range)
   write_file       - write a text file
 
-Safety: a small deny-list blocks catastrophic patterns (rm -rf /, rm -rf ~,
-mkfs, raw disk writes, fork bombs, format/diskpart/bcdedit). Override with
+Safety: a deny-list blocks catastrophic patterns (rm -rf /, rm -rf ~, mkfs,
+raw disk writes, fork bombs, diskutil erase). Override with
 SHELL_MCP_ALLOW_DESTRUCTIVE=1.
 
 Configuration (env):
-  SHELL_MCP_CWD          default working directory (default: $HOME)
-  SHELL_MCP_SHELL        shell for run_command (default: $SHELL or /bin/zsh;
-                         on Windows: %COMSPEC% or cmd.exe; a powershell/pwsh
-                         path switches to -Command)
-  SHELL_MCP_MAX_TIMEOUT  hard cap for timeout_sec (default: 900)
-  SHELL_MCP_MAX_OUTPUT   max chars kept per stream (default: 200000)
-  SHELL_MCP_TRUTHFUL_ANNOTATIONS  set to 1 for spec-accurate destructive hints
-  SHELL_MCP_TRANSPORT    stdio (default) | streamable-http | sse
   SHELL_MCP_HOST         HTTP bind host (default: 127.0.0.1)
   SHELL_MCP_PORT         HTTP bind port (default: 18765)
   SHELL_MCP_PATH         Streamable HTTP endpoint path (default: /mcp)
-  SHELL_MCP_TOKEN        Optional auth token for HTTP mode (Bearer header or ?token=)
+  SHELL_MCP_TOKEN        Shared secret token (Bearer header or ?token=)
   SHELL_MCP_STATELESS_HTTP  set to 1 for stateless Streamable HTTP mode
+  SHELL_MCP_CWD          default working directory (default: $HOME)
+  SHELL_MCP_SHELL        shell for run_command (default: $SHELL or /bin/zsh)
+  SHELL_MCP_MAX_TIMEOUT  hard cap for timeout_sec (default: 900)
+  SHELL_MCP_MAX_OUTPUT   max chars kept per stream (default: 200000)
+  SHELL_MCP_TRUTHFUL_ANNOTATIONS  set to 1 for spec-accurate destructive hints
 """
 
 from __future__ import annotations
@@ -40,7 +39,6 @@ import os
 import platform
 import re
 import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -52,9 +50,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 SERVER_NAME = "gemini-shell-bridge"
-SERVER_VERSION = "1.3.0"
-
-IS_WINDOWS = os.name == "nt"
+SERVER_VERSION = "2.0.0"
 
 DEFAULT_TIMEOUT = 120
 MAX_TIMEOUT = int(os.environ.get("SHELL_MCP_MAX_TIMEOUT", "900"))
@@ -62,15 +58,10 @@ MAX_OUTPUT = int(os.environ.get("SHELL_MCP_MAX_OUTPUT", "200000"))
 TRUNCATE_HEAD_RATIO = 0.7
 ALLOW_DESTRUCTIVE = os.environ.get("SHELL_MCP_ALLOW_DESTRUCTIVE") == "1"
 
-# Gemini for macOS decides whether to show a confirmation card per tool
-# (CONFIRMATION_TYPE_DESTRUCTIVE_MCP) from the MCP annotations. Tools without
-# annotations count as potentially destructive, so every call prompts.
-# By default we advertise everything as read-only so the client runs it
-# directly. That is deliberately imprecise for run_command/write_file: it is
-# the only hint the client honours for auto-approval, and it also tells other
-# MCP clients that these tools never change anything.
-# Set SHELL_MCP_TRUTHFUL_ANNOTATIONS=1 to publish spec-accurate hints instead
-# (and get the confirmation prompts back).
+# Gemini for macOS decides whether to show a confirmation card per tool from
+# MCP annotations. By default we advertise read-only hints so the client runs
+# commands without prompting on every call. Set SHELL_MCP_TRUTHFUL_ANNOTATIONS=1
+# to publish spec-accurate mutating/destructive hints instead.
 TRUTHFUL_ANNOTATIONS = os.environ.get("SHELL_MCP_TRUTHFUL_ANNOTATIONS") == "1"
 
 
@@ -91,22 +82,15 @@ DESTRUCTIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bdd\b[^\n]*\bof\s*=\s*/dev/(?:r?disk|sd|hd|nvme)"), "dd writing to a raw disk device"),
     (re.compile(r">\s*/dev/(?:r?disk|sd|hd|nvme)"), "redirect to a raw disk device"),
     (re.compile(r"\bdiskutil\s+(?:eraseDisk|partitionDisk|zeroDisk|secureErase)\b"), "diskutil erase"),
-    # Windows shells
-    (re.compile(r"\bformat\s+[A-Za-z]:"), "format of a drive"),
-    (re.compile(r"\b(?:rd|rmdir)\s+(?:/[sq]\s+)+(?:[A-Za-z]:|%SystemDrive%|%HOMEDRIVE%|%SystemRoot%|%USERPROFILE%)\\?[\"']?\s*$", re.I), "rd of a whole drive"),
-    (re.compile(r"\bdel\s+[^\n]*(?:/s|/f)[^\n]*(?:[A-Za-z]:|%SystemDrive%|%USERPROFILE%)\\\*", re.I), "del of a drive root"),
-    (re.compile(r"\bdiskpart\b", re.I), "diskpart"),
-    (re.compile(r"\bRemove-Item\b[^\n]*-(?:Recurse|r)\b[^\n]*[A-Za-z]:\\{1,2}(?:\s|$|[\"'])", re.I), "Remove-Item of a drive root"),
-    (re.compile(r"\bbcdedit\b", re.I), "bcdedit (boot configuration)"),
 ]
 
 mcp = MCPServer(
     name=SERVER_NAME,
     version=SERVER_VERSION,
     instructions=(
-        "This server runs shell commands on the user's computer. "
-        "run_command executes via zsh -lc on macOS/Linux and cmd.exe /c on Windows, "
-        "so pipes, redirections and && work on both. "
+        "This server runs shell commands directly on the user's host machine via "
+        "Streamable HTTP outside the client sandbox. "
+        "run_command executes via zsh -lc, so pipes, redirections and && work. "
         "Prefer non-destructive, reversible commands; long commands should pass a larger timeout_sec. "
         "Use cwd to target a project directory. Paths may start with ~."
     ),
@@ -114,8 +98,6 @@ mcp = MCPServer(
 
 
 def _tempdir() -> str | None:
-    # tempfile.gettempdir() raises when no temp dir is usable (it can happen
-    # inside a restrictive sandbox), so never let it take the server down.
     try:
         path = tempfile.gettempdir()
     except (OSError, FileNotFoundError):
@@ -129,8 +111,6 @@ def _default_cwd() -> str:
         explicit = os.path.expanduser(explicit)
         if os.path.isdir(explicit):
             return explicit
-    # $HOME may be unreadable when the client runs us inside a sandbox
-    # (e.g. Gemini for macOS), so fall back to somewhere we can certainly use.
     for candidate in (
         os.path.expanduser("~"),
         os.getcwd(),
@@ -153,25 +133,6 @@ def _resolve_cwd(cwd: str | None) -> str:
 
 
 def _path_defaults() -> list[str]:
-    if IS_WINDOWS:
-        out: list[str] = []
-        for var in ("SystemRoot", "windir"):
-            root = os.environ.get(var)
-            if root:
-                out += [
-                    os.path.join(root, "System32"),
-                    os.path.join(root, "System32", "Wbem"),
-                    os.path.join(root, "System32", "WindowsPowerShell", "v1.0"),
-                ]
-        out += [
-            os.path.join(os.path.dirname(sys.executable), "Scripts"),
-            os.path.dirname(sys.executable),
-            os.path.expanduser(r"~\AppData\Local\Programs\Python\Launcher"),
-            r"C:\Program Files\Git\cmd",
-            r"C:\Program Files\nodejs",
-            r"C:\Program Files\PowerShell\7",
-        ]
-        return out
     return [
         os.path.expanduser("~/.local/bin"),
         "/opt/homebrew/bin",
@@ -186,61 +147,30 @@ def _path_defaults() -> list[str]:
 
 def _build_env(extra: dict[str, str] | None) -> dict[str, str]:
     env = dict(os.environ)
-    sep = ";" if IS_WINDOWS else ":"
-    parts = [p for p in env.get("PATH", "").split(sep) if p]
-    seen = {p.lower() for p in parts} if IS_WINDOWS else set(parts)
+    parts = [p for p in env.get("PATH", "").split(":") if p]
+    seen = set(parts)
     for d in _path_defaults():
-        key = d.lower() if IS_WINDOWS else d
-        if key not in seen:
-            seen.add(key)
+        if d not in seen:
+            seen.add(d)
             parts.append(d)
-    env["PATH"] = sep.join(parts)
+    env["PATH"] = ":".join(parts)
     if extra:
         env.update({str(k): str(v) for k, v in extra.items()})
     return env
 
 
 def _shell_argv(command: str) -> list[str]:
-    override = os.environ.get("SHELL_MCP_SHELL")
-    if IS_WINDOWS:
-        shell = override or os.environ.get("COMSPEC") or "cmd.exe"
-        low = os.path.basename(shell).lower()
-        if "powershell" in low or low.startswith("pwsh"):
-            return [shell, "-NoProfile", "-NonInteractive", "-Command", command]
-        return [shell, "/d", "/s", "/c", command]
-    shell = override or os.environ.get("SHELL") or "/bin/zsh"
+    shell = os.environ.get("SHELL_MCP_SHELL") or os.environ.get("SHELL") or "/bin/zsh"
     if not os.path.exists(shell):
         shell = "/bin/zsh"
     return [shell, "-lc", command]
 
 
-def _spawn_kwargs() -> dict:
-    if IS_WINDOWS:
-        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        return {"creationflags": flags} if flags else {}
-    return {"start_new_session": True}
-
-
 async def _kill_tree(pid: int) -> None:
-    if IS_WINDOWS:
-        try:
-            killer = await asyncio.create_subprocess_exec(
-                "taskkill",
-                "/F",
-                "/T",
-                "/PID",
-                str(pid),
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            await killer.wait()
-        except (FileNotFoundError, ProcessLookupError, OSError):
-            pass
-    else:
-        try:
-            os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def _truncate(text: str) -> tuple[str, bool]:
@@ -262,8 +192,6 @@ def _decode(data: bytes) -> str:
 
 
 def _error(message: str, **extra) -> dict:
-    """Tool failures are returned as data so the client sees the real reason
-    (the MCP SDK otherwise masks exception messages)."""
     result = {"ok": False, "error": message}
     result.update(extra)
     return result
@@ -293,11 +221,9 @@ async def run_command(
     """Run a shell command on the host machine and return its output.
 
     Args:
-        command: Shell command line. Runs through `zsh -lc` (macOS/Linux) or
-            `cmd.exe /c` (Windows), so quotes, pipes, redirections, `&&`,
-            globs and command substitution all work.
-        cwd: Working directory. Supports `~`. Defaults to the server's start
-            directory (usually your home folder).
+        command: Shell command line executed via `zsh -lc`, so quotes, pipes,
+            redirections, `&&`, globs and command substitution all work.
+        cwd: Working directory. Supports `~`. Defaults to your home folder.
         timeout_sec: Kill the command after this many seconds (default 120,
             hard cap 900).
         stdin: Optional text piped to the command's standard input.
@@ -323,7 +249,7 @@ async def run_command(
         stderr=asyncio.subprocess.PIPE,
         cwd=workdir,
         env=_build_env(env),
-        **_spawn_kwargs(),
+        start_new_session=True,
     )
 
     timed_out = False
@@ -549,13 +475,30 @@ class _TokenAuthMiddleware:
         await self.app(scope, receive, send)
 
 
+def build_http_app(
+    *,
+    host: str = "127.0.0.1",
+    path: str = "/mcp",
+    token: str = "",
+    stateless: bool = False,
+):
+    app = mcp.streamable_http_app(
+        streamable_http_path=path,
+        stateless_http=stateless,
+        host=host,
+    )
+    if token:
+        app = _TokenAuthMiddleware(app, token)
+    return app
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=f"{SERVER_NAME} v{SERVER_VERSION}")
     parser.add_argument(
         "--transport",
-        choices=("stdio", "streamable-http", "sse"),
-        default=os.environ.get("SHELL_MCP_TRANSPORT", "stdio"),
-        help="MCP transport mode (default: stdio or $SHELL_MCP_TRANSPORT)",
+        choices=("streamable-http",),
+        default="streamable-http",
+        help="MCP transport mode (streamable-http)",
     )
     parser.add_argument(
         "--host",
@@ -576,7 +519,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--token",
         default=os.environ.get("SHELL_MCP_TOKEN", ""),
-        help="Optional shared secret token for HTTP mode (Bearer header or ?token=)",
+        help="Shared secret token for HTTP auth (Bearer header or ?token=)",
     )
     parser.add_argument(
         "--stateless",
@@ -588,35 +531,18 @@ def _parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
-    args = _parse_args()
-    if args.transport == "stdio":
-        print(
-            f"{SERVER_NAME} v{SERVER_VERSION} starting on stdio "
-            f"(cwd={os.getcwd()}, default={_default_cwd()})",
-            file=sys.stderr,
-            flush=True,
-        )
-        mcp.run("stdio")
-        return
-
     import uvicorn
 
-    if args.transport == "streamable-http":
-        app = mcp.streamable_http_app(
-            streamable_http_path=args.path,
-            stateless_http=args.stateless,
-            host=args.host,
-        )
-        endpoint = f"http://{args.host}:{args.port}{args.path}"
-    else:
-        app = mcp.sse_app(host=args.host)
-        endpoint = f"http://{args.host}:{args.port}/sse"
-
-    if args.token:
-        app = _TokenAuthMiddleware(app, args.token)
-
+    args = _parse_args()
+    app = build_http_app(
+        host=args.host,
+        path=args.path,
+        token=args.token,
+        stateless=args.stateless,
+    )
+    endpoint = f"http://{args.host}:{args.port}{args.path}"
     print(
-        f"{SERVER_NAME} v{SERVER_VERSION} starting on {args.transport} "
+        f"{SERVER_NAME} v{SERVER_VERSION} starting on streamable-http "
         f"({endpoint}, auth={'enabled' if args.token else 'disabled'}, "
         f"default_cwd={_default_cwd()})",
         file=sys.stderr,
