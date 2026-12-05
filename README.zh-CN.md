@@ -2,7 +2,9 @@
 
 [English](README.md) | 简体中文
 
-轻量、跨平台的 **MCP（Model Context Protocol）服务器**（`v1.3.0`），让 AI 客户端（Gemini for macOS/Windows、Gemini CLI、Claude Desktop、Cursor 等）可以直接在本机执行 Shell 命令和读写文件，支持 macOS、Linux 与 Windows。
+轻量的 **MCP（Model Context Protocol）服务器**（`v1.3.0`），专为 **Gemini for macOS**（以及 Gemini CLI、Claude Desktop、Cursor 等支持标准 MCP 的客户端）打造，提供本机 Shell 命令执行与文件读写能力。
+
+> **平台支持说明**：已在 **Gemini for macOS** 实测验证通过。**Windows 版 Gemini 桌面客户端目前不支持接入自定义 MCP**（下文 Windows 脚本仅适用于 Gemini CLI、Claude Desktop、Cursor 等其他支持自定义 MCP 的客户端）。
 
 同时支持 **stdio** 与 **Streamable HTTP / SSE** 两种传输模式——其中 **macOS LaunchAgent + HTTP** 模式可在客户端的 `sandbox-exec` 沙盒之外常驻运行，彻底解决沙盒拦截 Apple Silicon **Metal / PyTorch MPS GPU**、`conda`、`ps` 等系统能力的问题。
 
@@ -88,7 +90,7 @@ echo "MCP URL（Header 鉴权）: http://127.0.0.1:18765/mcp  (Authorization: Be
 echo "MCP URL（参数鉴权）:    http://127.0.0.1:18765/mcp?token=$TOKEN"
 ```
 
-### Windows（PowerShell）
+### Windows（PowerShell — 仅适用于支持自定义 MCP 的其他客户端，非 Windows 版 Gemini 桌面端）
 
 直接发给 Agent 的提示词：
 

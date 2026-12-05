@@ -2,7 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A lightweight, cross-platform **MCP (Model Context Protocol) server** (`v1.3.0`) that gives AI clients (Gemini for macOS/Windows, Gemini CLI, Claude Desktop, Cursor, etc.) direct local shell execution and file I/O on macOS, Linux, and Windows.
+A lightweight **MCP (Model Context Protocol) server** (`v1.3.0`) built for **Gemini for macOS** (and other MCP-compatible clients such as Gemini CLI, Claude Desktop, and Cursor) that provides direct local shell execution and file I/O.
+
+> **Platform Note**: Tested and verified on **Gemini for macOS**. The **Windows Gemini desktop client** does not currently support custom MCP servers (the Windows scripts below only apply to other MCP-capable Windows clients such as Gemini CLI, Claude Desktop, or Cursor).
 
 Supports both **stdio** and **Streamable HTTP / SSE** transports—including a **macOS LaunchAgent + HTTP** setup that runs outside the client's `sandbox-exec` sandbox so Apple Silicon **Metal / PyTorch MPS GPU**, `conda`, `ps`, and full host tooling work natively.
 
@@ -86,7 +88,7 @@ echo "MCP URL (header auth): http://127.0.0.1:18765/mcp  (Authorization: Bearer 
 echo "MCP URL (query auth):  http://127.0.0.1:18765/mcp?token=$TOKEN"
 ```
 
-### Prompt / Command for Windows (PowerShell)
+### Prompt / Command for Windows (PowerShell — for non-Gemini Desktop MCP clients)
 
 ```text
 In this gemini-shell-bridge directory, run `.\install.ps1` to create `.venv` and install `mcp`, then verify with `.\.venv\Scripts\python.exe tests\smoke_test.py`. Tell me the exact `run.cmd` path for stdio MCP config, or start it in Streamable HTTP mode on 127.0.0.1:18765 with a generated token if my client uses HTTP MCP.
