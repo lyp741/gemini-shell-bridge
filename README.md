@@ -1,4 +1,4 @@
-# local-shell-mcp
+# gemini-shell-bridge
 
 English | [简体中文](README.zh-CN.md)
 
@@ -8,7 +8,7 @@ Supports both **stdio** and **Streamable HTTP / SSE** transports—including a *
 
 ## What It Does
 
-`local-shell-mcp` exposes 5 tools to your AI assistant:
+`gemini-shell-bridge` exposes 5 tools to your AI assistant:
 
 | Tool | Purpose |
 | --- | --- |
@@ -20,7 +20,7 @@ Supports both **stdio** and **Streamable HTTP / SSE** transports—including a *
 
 ### Why HTTP Mode on macOS?
 
-When Gemini for macOS spawns a local **stdio** MCP server, it wraps the child process in `sandbox-exec`. Even with full folder permissions enabled, Seatbelt still blocks **IOKit / Metal GPU** (`torch.backends.mps.is_available() == False`), `ps`, and POSIX semaphores (`conda`). Running `local-shell-mcp` as a **local Streamable HTTP server via a macOS `LaunchAgent`** places it in your normal GUI login session (`Aqua`), completely outside `sandbox-exec`.
+When Gemini for macOS spawns a local **stdio** MCP server, it wraps the child process in `sandbox-exec`. Even with full folder permissions enabled, Seatbelt still blocks **IOKit / Metal GPU** (`torch.backends.mps.is_available() == False`), `ps`, and POSIX semaphores (`conda`). Running `gemini-shell-bridge` as a **local Streamable HTTP server via a macOS `LaunchAgent`** places it in your normal GUI login session (`Aqua`), completely outside `sandbox-exec`.
 
 ## Quick Install for AI Agents
 
@@ -29,14 +29,14 @@ Copy and paste one of the blocks below directly to an AI coding agent (Gemini CL
 ### Prompt / Command for macOS (Recommended: Streamable HTTP + LaunchAgent)
 
 ```text
-Install local-shell-mcp in /opt/homebrew/share/local-shell-mcp using Python 3.10+, create a .venv and install `mcp`, run `tests/smoke_test.py` to verify, then generate a random 24-byte hex token and create ~/Library/LaunchAgents/com.local.local-shell-mcp.plist (chmod 600, LimitLoadToSessionType=Aqua, RunAtLoad=true, KeepAlive=true) to run `server.py --transport streamable-http --host 127.0.0.1 --port 18765 --path /mcp` with SHELL_MCP_TOKEN set. Load it with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.local-shell-mcp.plist` and print the final MCP URL (`http://127.0.0.1:18765/mcp?token=<TOKEN>`) for me to add to Gemini.
+Install gemini-shell-bridge in /opt/homebrew/share/gemini-shell-bridge using Python 3.10+, create a .venv and install `mcp`, run `tests/smoke_test.py` to verify, then generate a random 24-byte hex token and create ~/Library/LaunchAgents/com.local.gemini-shell-bridge.plist (chmod 600, LimitLoadToSessionType=Aqua, RunAtLoad=true, KeepAlive=true) to run `server.py --transport streamable-http --host 127.0.0.1 --port 18765 --path /mcp` with SHELL_MCP_TOKEN set. Load it with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.gemini-shell-bridge.plist` and print the final MCP URL (`http://127.0.0.1:18765/mcp?token=<TOKEN>`) for me to add to Gemini.
 ```
 
 One-shot shell command (macOS):
 
 ```bash
 set -e
-TARGET=/opt/homebrew/share/local-shell-mcp
+TARGET=/opt/homebrew/share/gemini-shell-bridge
 mkdir -p "$TARGET"
 # Copy server.py, run, tests/ into $TARGET first if cloning from a repo
 python3 -m venv "$TARGET/.venv"
@@ -44,13 +44,13 @@ python3 -m venv "$TARGET/.venv"
 "$TARGET/.venv/bin/python" "$TARGET/tests/smoke_test.py"
 
 TOKEN=$(openssl rand -hex 24)
-PLIST="$HOME/Library/LaunchAgents/com.local.local-shell-mcp.plist"
+PLIST="$HOME/Library/LaunchAgents/com.local.gemini-shell-bridge.plist"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>Label</key><string>com.local.local-shell-mcp</string>
+    <key>Label</key><string>com.local.gemini-shell-bridge</string>
     <key>ProgramArguments</key>
     <array>
         <string>$TARGET/.venv/bin/python</string>
@@ -70,13 +70,13 @@ cat > "$PLIST" <<EOF
     <key>LimitLoadToSessionType</key><string>Aqua</string>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
-    <key>StandardOutPath</key><string>$HOME/Library/Logs/local-shell-mcp.out.log</string>
-    <key>StandardErrorPath</key><string>$HOME/Library/Logs/local-shell-mcp.err.log</string>
+    <key>StandardOutPath</key><string>$HOME/Library/Logs/gemini-shell-bridge.out.log</string>
+    <key>StandardErrorPath</key><string>$HOME/Library/Logs/gemini-shell-bridge.err.log</string>
 </dict>
 </plist>
 EOF
 chmod 600 "$PLIST"
-launchctl bootout "gui/$(id -u)/com.local.local-shell-mcp" 2>/dev/null || true
+launchctl bootout "gui/$(id -u)/com.local.gemini-shell-bridge" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "MCP URL (header auth): http://127.0.0.1:18765/mcp  (Authorization: Bearer $TOKEN)"
 echo "MCP URL (query auth):  http://127.0.0.1:18765/mcp?token=$TOKEN"
@@ -85,13 +85,13 @@ echo "MCP URL (query auth):  http://127.0.0.1:18765/mcp?token=$TOKEN"
 ### Prompt / Command for Windows (PowerShell)
 
 ```text
-In this local-shell-mcp directory, run `.\install.ps1` to create `.venv` and install `mcp`, then verify with `.\.venv\Scripts\python.exe tests\smoke_test.py`. Tell me the exact `run.cmd` path for stdio MCP config, or start it in Streamable HTTP mode on 127.0.0.1:18765 with a generated token if my client uses HTTP MCP.
+In this gemini-shell-bridge directory, run `.\install.ps1` to create `.venv` and install `mcp`, then verify with `.\.venv\Scripts\python.exe tests\smoke_test.py`. Tell me the exact `run.cmd` path for stdio MCP config, or start it in Streamable HTTP mode on 127.0.0.1:18765 with a generated token if my client uses HTTP MCP.
 ```
 
 One-shot PowerShell commands (Windows):
 
 ```powershell
-Set-Location C:\path\to\local-shell-mcp
+Set-Location C:\path\to\gemini-shell-bridge
 .\install.ps1
 .\.venv\Scripts\python.exe tests\smoke_test.py
 
@@ -115,23 +115,23 @@ Add a custom HTTP MCP server in Gemini (**Settings → Customize → MCP**) or a
 
 ### Option 2: Local stdio
 
-> **macOS note**: Keep the install under `/opt/homebrew/share/local-shell-mcp` (not `$HOME`), because Gemini for macOS's `sandbox-exec` blocks executing interpreters located inside `$HOME` (exit code `126`).
+> **macOS note**: Keep the install under `/opt/homebrew/share/gemini-shell-bridge` (not `$HOME`), because Gemini for macOS's `sandbox-exec` blocks executing interpreters located inside `$HOME` (exit code `126`).
 
 Add to `~/.gemini/config/mcp_config.json` (or `~/.gemini/settings.json` for Gemini CLI):
 
 ```json
 {
   "mcpServers": {
-    "local-shell": {
-      "command": "/opt/homebrew/share/local-shell-mcp/.venv/bin/python",
-      "args": ["/opt/homebrew/share/local-shell-mcp/server.py"],
+    "gemini-shell-bridge": {
+      "command": "/opt/homebrew/share/gemini-shell-bridge/.venv/bin/python",
+      "args": ["/opt/homebrew/share/gemini-shell-bridge/server.py"],
       "timeout": 600000
     }
   }
 }
 ```
 
-On Windows, set `command` to `C:\path\to\local-shell-mcp\run.cmd` (no extra args needed).
+On Windows, set `command` to `C:\path\to\gemini-shell-bridge\run.cmd` (no extra args needed).
 
 ## Configuration Reference
 
@@ -161,13 +161,13 @@ On Windows, set `command` to `C:\path\to\local-shell-mcp\run.cmd` (no extra args
 
 ```bash
 # Run the 15-check stdio smoke test
-/opt/homebrew/share/local-shell-mcp/.venv/bin/python /opt/homebrew/share/local-shell-mcp/tests/smoke_test.py
+/opt/homebrew/share/gemini-shell-bridge/.venv/bin/python /opt/homebrew/share/gemini-shell-bridge/tests/smoke_test.py
 
 # Check LaunchAgent logs (macOS HTTP mode)
-cat ~/Library/Logs/local-shell-mcp.err.log
+cat ~/Library/Logs/gemini-shell-bridge.err.log
 
 # Stop / unload the LaunchAgent (macOS)
-launchctl bootout "gui/$(id -u)/com.local.local-shell-mcp"
+launchctl bootout "gui/$(id -u)/com.local.gemini-shell-bridge"
 ```
 
 ## Files

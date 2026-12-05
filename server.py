@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""local-shell-mcp: an MCP server (stdio / streamable-http / sse) that lets an MCP client run commands locally.
+"""gemini-shell-bridge: an MCP server (stdio / streamable-http / sse) that lets an MCP client run commands locally.
 
 Works on macOS, Linux and Windows.
 
@@ -51,7 +51,7 @@ from urllib.parse import parse_qs
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-SERVER_NAME = "local-shell-mcp"
+SERVER_NAME = "gemini-shell-bridge"
 SERVER_VERSION = "1.3.0"
 
 IS_WINDOWS = os.name == "nt"
