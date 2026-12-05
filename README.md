@@ -6,6 +6,8 @@ A lightweight, cross-platform **MCP (Model Context Protocol) server** (`v1.3.0`)
 
 Supports both **stdio** and **Streamable HTTP / SSE** transports—including a **macOS LaunchAgent + HTTP** setup that runs outside the client's `sandbox-exec` sandbox so Apple Silicon **Metal / PyTorch MPS GPU**, `conda`, `ps`, and full host tooling work natively.
 
+![gemini-shell-bridge running PyTorch Self-Attention on Apple Silicon MPS GPU inside Gemini](assets/demo.png)
+
 ## What It Does
 
 `gemini-shell-bridge` exposes 5 tools to your AI assistant:
@@ -21,6 +23,8 @@ Supports both **stdio** and **Streamable HTTP / SSE** transports—including a *
 ### Why HTTP Mode on macOS?
 
 When Gemini for macOS spawns a local **stdio** MCP server, it wraps the child process in `sandbox-exec`. Even with full folder permissions enabled, Seatbelt still blocks **IOKit / Metal GPU** (`torch.backends.mps.is_available() == False`), `ps`, and POSIX semaphores (`conda`). Running `gemini-shell-bridge` as a **local Streamable HTTP server via a macOS `LaunchAgent`** places it in your normal GUI login session (`Aqua`), completely outside `sandbox-exec`.
+
+![gemini-shell-bridge Architecture](assets/architecture.png)
 
 ## Quick Install for AI Agents
 

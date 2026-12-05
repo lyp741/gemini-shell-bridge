@@ -6,6 +6,8 @@
 
 同时支持 **stdio** 与 **Streamable HTTP / SSE** 两种传输模式——其中 **macOS LaunchAgent + HTTP** 模式可在客户端的 `sandbox-exec` 沙盒之外常驻运行，彻底解决沙盒拦截 Apple Silicon **Metal / PyTorch MPS GPU**、`conda`、`ps` 等系统能力的问题。
 
+![gemini-shell-bridge 在 Gemini 中运行 PyTorch Self-Attention 与 Apple Silicon MPS GPU 演示](assets/demo-zh.png)
+
 ## 有什么用
 
 向 AI 助手暴露 5 个本机工具：
@@ -21,6 +23,8 @@
 ### 为什么 macOS 推荐使用 HTTP 模式？
 
 Gemini for macOS 启动本地 **stdio** MCP 时，会用 `sandbox-exec`（Seatbelt）包住子进程。即使勾选了「允许访问所有文件和文件夹」，内核沙盒仍会拦截 **IOKit / Metal GPU**（导致 `torch.backends.mps.is_available()` 返回 `False`）、`ps` 和进程信号量（导致 `conda` 报 `PermissionError`）。改用 **macOS `LaunchAgent` 在图形登录会话（`Aqua`）中运行本地 Streamable HTTP 服务**，即可完全脱离 `sandbox-exec`，原生调用本机 GPU 与所有开发工具。
+
+![gemini-shell-bridge 架构对比](assets/architecture-zh.png)
 
 ## 给 AI Agent 用的安装指令
 
